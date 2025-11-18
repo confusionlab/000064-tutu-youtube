@@ -3,6 +3,7 @@
   const BREAK_INTERVAL_MS = 0.1 * 60 * 1000;
   const BREAK_DURATION_MS = 60 * 1000;
   const INACTIVITY_TIMEOUT_MS = 3 * 1000;
+  const ACCUMULATED_STORAGE_KEY = "tutu-look-out-accumulated-ms";
 
   if (window.__tutuLookOutsideLoaded) {
     return;
@@ -12,7 +13,7 @@
   const state = {
     video: null,
     playingSince: null,
-    accumulatedMs: 0,
+    accumulatedMs: loadAccumulatedMs(),
     playbackTickerId: null,
     overlayTimeoutId: null,
     overlayAnimationFrame: null,
@@ -37,7 +38,6 @@
     detachFromVideo();
 
     state.video = video;
-    state.accumulatedMs = 0;
     state.playingSince = null;
     state.wasPlayingBeforeBreak = false;
 
@@ -55,6 +55,7 @@
       return;
     }
 
+    commitPlayingTime();
     state.video.removeEventListener("play", handlePlay);
     state.video.removeEventListener("pause", handlePause);
     state.video.removeEventListener("ended", handleEnded);
@@ -62,7 +63,6 @@
 
     state.video = null;
     state.playingSince = null;
-    state.accumulatedMs = 0;
     state.wasPlayingBeforeBreak = false;
   }
 
@@ -97,6 +97,7 @@
     const delta = now - state.playingSince;
     state.playingSince = now;
     state.accumulatedMs += delta * Math.max(video.playbackRate, 0.1);
+    persistAccumulatedMs();
 
     if (state.accumulatedMs >= BREAK_INTERVAL_MS) {
       triggerBreak();
@@ -112,6 +113,7 @@
     const delta = now - state.playingSince;
     state.playingSince = null;
     state.accumulatedMs += delta * Math.max(video.playbackRate, 0.1);
+    persistAccumulatedMs();
   }
 
   function handlePlay() {
@@ -131,7 +133,6 @@
   function handleEnded() {
     commitPlayingTime();
     clearInactivityTimer();
-    state.accumulatedMs = 0;
   }
 
   function handleRateChange() {
@@ -151,6 +152,7 @@
     state.video.pause();
     commitPlayingTime();
     state.accumulatedMs = 0;
+    persistAccumulatedMs();
     clearInactivityTimer();
 
     const existingOverlay = document.getElementById(OVERLAY_ID);
@@ -225,6 +227,7 @@
       state.overlayActive = false;
       state.wasPlayingBeforeBreak = false;
       state.playingSince = performance.now();
+      persistAccumulatedMs();
       resetInactivityTimer();
     }, BREAK_DURATION_MS);
   }
@@ -400,7 +403,7 @@
 
   function initNavigationHooks() {
     window.addEventListener("yt-navigate-finish", () => {
-      state.accumulatedMs = 0;
+      state.accumulatedMs = loadAccumulatedMs();
       state.playingSince = null;
       clearOverlay(true);
       attachToVideo(findPrimaryVideo());
@@ -421,5 +424,27 @@
     clearInactivityTimer();
     observer.disconnect();
   });
+
+  function loadAccumulatedMs() {
+    try {
+      const stored = window.sessionStorage.getItem(ACCUMULATED_STORAGE_KEY);
+      const parsed = stored != null ? Number(stored) : NaN;
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        return parsed;
+      }
+      return 0;
+    } catch {
+      return 0;
+    }
+  }
+
+  function persistAccumulatedMs(value) {
+    const target = typeof value === "number" ? value : state.accumulatedMs;
+    try {
+      window.sessionStorage.setItem(ACCUMULATED_STORAGE_KEY, String(Math.max(0, target)));
+    } catch {
+      // storage might be unavailable (e.g., private mode)
+    }
+  }
 })();
 
