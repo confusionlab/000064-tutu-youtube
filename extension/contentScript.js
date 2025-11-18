@@ -306,11 +306,36 @@
     if (!player) {
       return;
     }
+
+    const ytdPlayer = player.closest("ytd-player");
+    const playerApi = ytdPlayer && ytdPlayer.player;
+    if (playerApi) {
+      try {
+        if (typeof playerApi.isFullscreen === "function" && playerApi.isFullscreen()) {
+          return;
+        }
+        if (typeof playerApi.setFullscreen === "function") {
+          playerApi.setFullscreen(true);
+          return;
+        }
+        if (typeof playerApi.toggleFullscreen === "function") {
+          playerApi.toggleFullscreen();
+          return;
+        }
+        if (typeof playerApi.toggleFullScreenMode === "function") {
+          playerApi.toggleFullScreenMode();
+          return;
+        }
+      } catch (error) {
+        console.debug("tutu: fullscreen via API failed", error);
+      }
+    }
+
     const button = player.querySelector(".ytp-fullscreen-button");
     if (button) {
-      button.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
-      button.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
-      button.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      if (typeof button.focus === "function") {
+        button.focus({ preventScroll: true });
+      }
       button.click();
       return;
     }
