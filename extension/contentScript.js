@@ -1,8 +1,8 @@
 (() => {
   const OVERLAY_ID = "tutu-look-out-overlay";
-  const BREAK_INTERVAL_MS = 20 * 60 * 1000;
+  const BREAK_INTERVAL_MS = 1 * 60 * 1000;
   const BREAK_DURATION_MS = 60 * 1000;
-  const INACTIVITY_TIMEOUT_MS = 10 * 1000;
+  const INACTIVITY_TIMEOUT_MS = 3 * 1000;
 
   if (window.__tutuLookOutsideLoaded) {
     return;
