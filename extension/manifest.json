@@ -1,0 +1,20 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube Look Outside Reminder",
+  "version": "1.0.0",
+  "description": "Pauses YouTube every 20 minutes to remind you to look outside and auto-fullscreens after inactivity.",
+  "permissions": [],
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*",
+        "https://m.youtube.com/*"
+      ],
+      "js": [
+        "contentScript.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}
+
