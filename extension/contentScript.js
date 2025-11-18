@@ -1,6 +1,6 @@
 (() => {
   const OVERLAY_ID = "tutu-look-out-overlay";
-  const BREAK_INTERVAL_MS = 1 * 60 * 1000;
+  const BREAK_INTERVAL_MS = 0.1 * 60 * 1000;
   const BREAK_DURATION_MS = 60 * 1000;
   const INACTIVITY_TIMEOUT_MS = 3 * 1000;
 
@@ -289,7 +289,7 @@
       resetInactivityTimer();
       return;
     }
-    enterFullscreen();
+    attemptEnterFullscreenWithRetry();
     resetInactivityTimer();
   }
 
@@ -301,43 +301,61 @@
     return Boolean(player && player.classList.contains("ytp-fullscreen"));
   }
 
-  function enterFullscreen() {
-    const player = state.video && state.video.closest(".html5-video-player");
+  function resolvePlayerApi() {
+    const player = state.video && state.video.closest("ytd-player");
     if (!player) {
-      return;
+      return null;
+    }
+    if (typeof player.getPlayer === "function") {
+      const api = player.getPlayer();
+      if (api) {
+        return api;
+      }
+    }
+    if (player.player) {
+      return player.player;
+    }
+    const appPlayer = document.querySelector("ytd-app")?.player_;
+    if (appPlayer) {
+      return appPlayer;
+    }
+    const globalPlayer = window.ytplayer && window.ytplayer.app && window.ytplayer.app.player_;
+    return globalPlayer || null;
+  }
+
+  function enterFullscreen() {
+    const htmlPlayer = state.video && state.video.closest(".html5-video-player");
+    if (!htmlPlayer) {
+      return false;
     }
 
-    const ytdPlayer = player.closest("ytd-player");
-    const playerApi = ytdPlayer && ytdPlayer.player;
+    const playerApi = resolvePlayerApi();
     if (playerApi) {
       try {
         if (typeof playerApi.isFullscreen === "function" && playerApi.isFullscreen()) {
-          return;
+          return true;
         }
         if (typeof playerApi.setFullscreen === "function") {
           playerApi.setFullscreen(true);
-          return;
+          return true;
         }
         if (typeof playerApi.toggleFullscreen === "function") {
           playerApi.toggleFullscreen();
-          return;
+          return true;
         }
         if (typeof playerApi.toggleFullScreenMode === "function") {
           playerApi.toggleFullScreenMode();
-          return;
+          return true;
         }
       } catch (error) {
         console.debug("tutu: fullscreen via API failed", error);
       }
     }
 
-    const button = player.querySelector(".ytp-fullscreen-button");
+    const button = htmlPlayer.querySelector(".ytp-fullscreen-button");
     if (button) {
-      if (typeof button.focus === "function") {
-        button.focus({ preventScroll: true });
-      }
       button.click();
-      return;
+      return true;
     }
 
     const requestTarget = document.documentElement;
@@ -347,8 +365,26 @@
       requestTarget.mozRequestFullScreen ||
       requestTarget.msRequestFullscreen;
     if (typeof request === "function") {
-      request.call(requestTarget);
+      try {
+        request.call(requestTarget);
+        return true;
+      } catch (error) {
+        console.debug("tutu: fullscreen via Fullscreen API failed", error);
+      }
     }
+
+    return false;
+  }
+
+  function attemptEnterFullscreenWithRetry(retryCount = 0) {
+    const success = enterFullscreen();
+    if (success) {
+      return;
+    }
+    if (retryCount >= 5) {
+      return;
+    }
+    window.setTimeout(() => attemptEnterFullscreenWithRetry(retryCount + 1), 500);
   }
 
   function handleUserActivity() {
