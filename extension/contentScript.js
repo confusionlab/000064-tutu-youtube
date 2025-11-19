@@ -177,12 +177,12 @@
     overlay.style.boxSizing = "border-box";
 
     const title = document.createElement("h1");
-    title.textContent = "Take a window break";
+    title.textContent = "🪟👀 Look Outside!";
     title.style.fontSize = "3rem";
     title.style.marginBottom = "1rem";
 
     const message = document.createElement("p");
-    message.textContent = "Pause for a minute to look outside and rest your eyes.";
+    message.textContent = "Take a window break for your eyes.";
     message.style.fontSize = "1.5rem";
     message.style.maxWidth = "40rem";
     message.style.margin = "0 0 2rem 0";
