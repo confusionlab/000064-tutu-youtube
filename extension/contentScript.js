@@ -4,6 +4,7 @@
   const BREAK_DURATION_MS = 60 * 1000;
   const INACTIVITY_TIMEOUT_MS = 3 * 1000;
   const ACCUMULATED_STORAGE_KEY = "tutu-look-out-accumulated-ms";
+  const BREAK_STORAGE_KEY = "tutu-look-out-active-break";
 
   if (window.__tutuLookOutsideLoaded) {
     return;
@@ -19,8 +20,11 @@
     overlayAnimationFrame: null,
     overlayActive: false,
     wasPlayingBeforeBreak: false,
-    inactivityTimeoutId: null
+    inactivityTimeoutId: null,
+    breakDeadline: null
   };
+
+  applyStoredBreakState();
 
   const observer = new MutationObserver(() => {
     attachToVideo(findPrimaryVideo());
@@ -45,6 +49,14 @@
     video.addEventListener("pause", handlePause, { passive: true });
     video.addEventListener("ended", handleEnded, { passive: true });
     video.addEventListener("ratechange", handleRateChange, { passive: true });
+
+    if (state.overlayActive) {
+      try {
+        video.pause();
+      } catch {
+        // ignore pause errors (e.g., autoplay restrictions)
+      }
+    }
 
     ensurePlaybackTicker();
     resetInactivityTimer();
@@ -155,81 +167,12 @@
     persistAccumulatedMs();
     clearInactivityTimer();
 
-    const existingOverlay = document.getElementById(OVERLAY_ID);
-    if (existingOverlay) {
-      existingOverlay.remove();
-    }
-
-    const overlay = document.createElement("div");
-    overlay.id = OVERLAY_ID;
-    overlay.style.position = "fixed";
-    overlay.style.inset = "0";
-    overlay.style.zIndex = "2147483647";
-    overlay.style.background = "rgba(0, 0, 0, 0.9)";
-    overlay.style.display = "flex";
-    overlay.style.flexDirection = "column";
-    overlay.style.alignItems = "center";
-    overlay.style.justifyContent = "center";
-    overlay.style.color = "#FFFFFF";
-    overlay.style.fontFamily = "Roboto, Arial, sans-serif";
-    overlay.style.textAlign = "center";
-    overlay.style.padding = "2rem";
-    overlay.style.boxSizing = "border-box";
-
-    const title = document.createElement("h1");
-    title.textContent = "🪟👀 Look Outside!";
-    title.style.fontSize = "3rem";
-    title.style.marginBottom = "1rem";
-
-    const message = document.createElement("p");
-    message.textContent = "Take a window break for your eyes.";
-    message.style.fontSize = "1.5rem";
-    message.style.maxWidth = "40rem";
-    message.style.margin = "0 0 2rem 0";
-
-    const progressContainer = document.createElement("div");
-    progressContainer.style.width = "100%";
-    progressContainer.style.maxWidth = "40rem";
-    progressContainer.style.height = "1rem";
-    progressContainer.style.borderRadius = "999px";
-    progressContainer.style.background = "rgba(255, 255, 255, 0.2)";
-    progressContainer.style.overflow = "hidden";
-
-    const progressBar = document.createElement("div");
-    progressBar.style.width = "0%";
-    progressBar.style.height = "100%";
-    progressBar.style.background = "#00C853";
-    progressBar.style.transition = "width 0.1s linear";
-
-    progressContainer.appendChild(progressBar);
-    overlay.appendChild(title);
-    overlay.appendChild(message);
-    overlay.appendChild(progressContainer);
-
-    document.documentElement.appendChild(overlay);
-
-    const start = performance.now();
-    function step() {
-      const elapsed = performance.now() - start;
-      const ratio = Math.min(elapsed / BREAK_DURATION_MS, 1);
-      progressBar.style.width = `${ratio * 100}%`;
-      if (ratio < 1) {
-        state.overlayAnimationFrame = requestAnimationFrame(step);
-      }
-    }
-    state.overlayAnimationFrame = requestAnimationFrame(step);
-
-    state.overlayTimeoutId = window.setTimeout(() => {
-      cleanupOverlay(overlay);
-      if (state.wasPlayingBeforeBreak && state.video) {
-        state.video.play().catch(() => {});
-      }
-      state.overlayActive = false;
-      state.wasPlayingBeforeBreak = false;
-      state.playingSince = performance.now();
-      persistAccumulatedMs();
-      resetInactivityTimer();
-    }, BREAK_DURATION_MS);
+    state.breakDeadline = Date.now() + BREAK_DURATION_MS;
+    persistBreakState({
+      breakDeadline: state.breakDeadline,
+      wasPlaying: state.wasPlayingBeforeBreak
+    });
+    startBreakOverlay({ force: true });
   }
 
   function cleanupOverlay(overlay) {
@@ -242,19 +185,6 @@
       state.overlayTimeoutId = null;
     }
     overlay.remove();
-  }
-
-  function clearOverlay(force = false) {
-    const overlay = document.getElementById(OVERLAY_ID);
-    if (overlay) {
-      if (force) {
-        cleanupOverlay(overlay);
-        state.overlayActive = false;
-        state.wasPlayingBeforeBreak = false;
-      } else if (!state.overlayActive) {
-        overlay.remove();
-      }
-    }
   }
 
   function resetInactivityTimer() {
@@ -405,8 +335,9 @@
     window.addEventListener("yt-navigate-finish", () => {
       state.accumulatedMs = loadAccumulatedMs();
       state.playingSince = null;
-      clearOverlay(true);
+      applyStoredBreakState();
       attachToVideo(findPrimaryVideo());
+      restoreBreakIfNeeded();
     });
   }
 
@@ -415,6 +346,7 @@
     initActivityTracking();
     initNavigationHooks();
     attachToVideo(findPrimaryVideo());
+    restoreBreakIfNeeded();
   }
 
   bootstrap();
@@ -424,6 +356,205 @@
     clearInactivityTimer();
     observer.disconnect();
   });
+
+  function applyStoredBreakState() {
+    const stored = loadStoredBreakState();
+    if (!stored) {
+      state.breakDeadline = null;
+      state.overlayActive = false;
+      state.wasPlayingBeforeBreak = false;
+      return;
+    }
+    state.breakDeadline = stored.breakDeadline;
+    state.wasPlayingBeforeBreak = Boolean(stored.wasPlaying);
+    state.overlayActive = true;
+  }
+
+  function restoreBreakIfNeeded() {
+    if (!state.overlayActive || !state.breakDeadline) {
+      return;
+    }
+
+    const remaining = getRemainingBreakMs();
+    if (remaining <= 0) {
+      finishBreak({ resumePlayback: false });
+      return;
+    }
+
+    if (!document.getElementById(OVERLAY_ID)) {
+      startBreakOverlay({ force: true });
+    } else if (state.overlayTimeoutId == null) {
+      state.overlayTimeoutId = window.setTimeout(() => finishBreak(), remaining);
+    }
+
+    if (state.video) {
+      try {
+        state.video.pause();
+      } catch {
+        // ignore pause errors
+      }
+    }
+  }
+
+  function startBreakOverlay(options = {}) {
+    const { force = false } = options;
+    if (!state.breakDeadline) {
+      return;
+    }
+
+    const remaining = getRemainingBreakMs();
+    if (remaining <= 0) {
+      finishBreak({ resumePlayback: false });
+      return;
+    }
+
+    const existingOverlay = document.getElementById(OVERLAY_ID);
+    if (existingOverlay) {
+      if (!force) {
+        return;
+      }
+      cleanupOverlay(existingOverlay);
+    }
+
+    state.overlayActive = true;
+
+    const overlay = document.createElement("div");
+    overlay.id = OVERLAY_ID;
+    overlay.style.position = "fixed";
+    overlay.style.inset = "0";
+    overlay.style.zIndex = "2147483647";
+    overlay.style.background = "rgba(0, 0, 0, 0.9)";
+    overlay.style.display = "flex";
+    overlay.style.flexDirection = "column";
+    overlay.style.alignItems = "center";
+    overlay.style.justifyContent = "center";
+    overlay.style.color = "#FFFFFF";
+    overlay.style.fontFamily = "Roboto, Arial, sans-serif";
+    overlay.style.textAlign = "center";
+    overlay.style.padding = "2rem";
+    overlay.style.boxSizing = "border-box";
+
+    const title = document.createElement("h1");
+    title.textContent = "🪟👀 Look Outside!";
+    title.style.fontSize = "3rem";
+    title.style.marginBottom = "1rem";
+
+    const message = document.createElement("p");
+    message.textContent = "Take a window break for your eyes.";
+    message.style.fontSize = "1.5rem";
+    message.style.maxWidth = "40rem";
+    message.style.margin = "0 0 2rem 0";
+
+    const progressContainer = document.createElement("div");
+    progressContainer.style.width = "100%";
+    progressContainer.style.maxWidth = "40rem";
+    progressContainer.style.height = "1rem";
+    progressContainer.style.borderRadius = "999px";
+    progressContainer.style.background = "rgba(255, 255, 255, 0.2)";
+    progressContainer.style.overflow = "hidden";
+
+    const progressBar = document.createElement("div");
+    progressBar.style.width = "0%";
+    progressBar.style.height = "100%";
+    progressBar.style.background = "#00C853";
+    progressBar.style.transition = "width 0.1s linear";
+
+    progressContainer.appendChild(progressBar);
+    overlay.appendChild(title);
+    overlay.appendChild(message);
+    overlay.appendChild(progressContainer);
+
+    document.documentElement.appendChild(overlay);
+
+    const updateProgress = () => {
+      const remainingNow = getRemainingBreakMs();
+      const ratio = Math.min(Math.max(1 - remainingNow / BREAK_DURATION_MS, 0), 1);
+      progressBar.style.width = `${ratio * 100}%`;
+      if (remainingNow > 0) {
+        state.overlayAnimationFrame = requestAnimationFrame(updateProgress);
+      }
+    };
+
+    state.overlayAnimationFrame = requestAnimationFrame(updateProgress);
+
+    if (state.overlayTimeoutId != null) {
+      clearTimeout(state.overlayTimeoutId);
+    }
+    state.overlayTimeoutId = window.setTimeout(() => finishBreak(), remaining);
+  }
+
+  function getRemainingBreakMs() {
+    if (!state.breakDeadline) {
+      return 0;
+    }
+    return Math.max(0, state.breakDeadline - Date.now());
+  }
+
+  function finishBreak(options = {}) {
+    const { resumePlayback = true } = options;
+    const overlay = document.getElementById(OVERLAY_ID);
+    if (overlay) {
+      cleanupOverlay(overlay);
+    }
+
+    clearBreakState();
+
+    state.overlayActive = false;
+    state.breakDeadline = null;
+
+    const shouldResume = resumePlayback && state.wasPlayingBeforeBreak && state.video;
+    const video = state.video;
+    state.wasPlayingBeforeBreak = false;
+
+    if (shouldResume) {
+      video.play().catch(() => {});
+    }
+
+    if (state.video) {
+      state.playingSince = performance.now();
+      resetInactivityTimer();
+    }
+  }
+
+  function loadStoredBreakState() {
+    try {
+      const raw = window.sessionStorage.getItem(BREAK_STORAGE_KEY);
+      if (!raw) {
+        return null;
+      }
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed.breakDeadline !== "number") {
+        window.sessionStorage.removeItem(BREAK_STORAGE_KEY);
+        return null;
+      }
+      if (parsed.breakDeadline <= Date.now()) {
+        window.sessionStorage.removeItem(BREAK_STORAGE_KEY);
+        return null;
+      }
+      return {
+        breakDeadline: parsed.breakDeadline,
+        wasPlaying: Boolean(parsed.wasPlaying)
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  function persistBreakState(data) {
+    try {
+      window.sessionStorage.setItem(BREAK_STORAGE_KEY, JSON.stringify(data));
+    } catch {
+      // storage might be unavailable (e.g., private mode)
+    }
+  }
+
+  function clearBreakState() {
+    try {
+      window.sessionStorage.removeItem(BREAK_STORAGE_KEY);
+    } catch {
+      // ignore storage errors
+    }
+  }
 
   function loadAccumulatedMs() {
     try {
