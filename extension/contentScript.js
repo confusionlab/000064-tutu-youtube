@@ -616,6 +616,7 @@
 
   function initNavigationHooks() {
     window.addEventListener("yt-navigate-finish", () => {
+      injectTheaterModeHideStyles();
       state.accumulatedMs = loadAccumulatedMs();
       state.playingSince = null;
       applyStoredBreakState();
@@ -630,7 +631,25 @@
     });
   }
 
+  function injectTheaterModeHideStyles() {
+    const styleId = "tutu-hide-theater-button";
+    if (document.getElementById(styleId)) {
+      return;
+    }
+    
+    const style = document.createElement("style");
+    style.id = styleId;
+    style.textContent = `
+      .ytp-size-button {
+        display: none !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
   function bootstrap() {
+    injectTheaterModeHideStyles();
+    
     observer.observe(document, { childList: true, subtree: true });
     
     // Observe player container for theater mode changes (only on class changes)
