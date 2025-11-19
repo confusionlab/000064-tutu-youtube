@@ -1,10 +1,12 @@
 (() => {
   const OVERLAY_ID = "tutu-look-out-overlay";
+  const TIMER_ID = "tutu-break-timer";
   const BREAK_INTERVAL_MS = 19 * 60 * 1000;
   const BREAK_DURATION_MS = 60 * 1000;
   const INACTIVITY_TIMEOUT_MS = 3 * 1000;
   const ACCUMULATED_STORAGE_KEY = "tutu-look-out-accumulated-ms";
   const BREAK_STORAGE_KEY = "tutu-look-out-active-break";
+  const TIMER_VISIBLE_KEY = "tutu-timer-visible";
 
   if (window.__tutuLookOutsideLoaded) {
     return;
@@ -24,7 +26,9 @@
     breakDeadline: null,
     fullscreenPrimed: false,
     theaterModeCheckTimeoutId: null,
-    lastTheaterModeState: null
+    lastTheaterModeState: null,
+    timerUpdateIntervalId: null,
+    timerVisible: loadTimerVisibility()
   };
 
   applyStoredBreakState();
@@ -70,6 +74,7 @@
 
     ensurePlaybackTicker();
     resetInactivityTimer();
+    startTimerUpdates();
     // Delay to ensure player container is ready
     window.setTimeout(() => {
       state.lastTheaterModeState = null;
@@ -112,6 +117,7 @@
     const video = state.video;
     if (!video || video.paused || video.readyState < 2 || state.overlayActive) {
       commitPlayingTime();
+      updateTimerDisplay();
       return;
     }
 
@@ -125,6 +131,7 @@
     state.playingSince = now;
     state.accumulatedMs += delta * Math.max(video.playbackRate, 0.1);
     persistAccumulatedMs();
+    updateTimerDisplay();
 
     if (state.accumulatedMs >= BREAK_INTERVAL_MS) {
       triggerBreak();
@@ -158,16 +165,19 @@
     state.playingSince = performance.now();
     ensurePlaybackTicker();
     resetInactivityTimer();
+    startTimerUpdates();
   }
 
   function handlePause() {
     commitPlayingTime();
     clearInactivityTimer();
+    updateTimerDisplay();
   }
 
   function handleEnded() {
     commitPlayingTime();
     clearInactivityTimer();
+    updateTimerDisplay();
   }
 
   function handleRateChange() {
@@ -287,6 +297,7 @@
     commitPlayingTime();
     state.accumulatedMs = 0;
     persistAccumulatedMs();
+    updateTimerDisplay();
     clearInactivityTimer();
 
     state.breakDeadline = Date.now() + BREAK_DURATION_MS;
@@ -622,6 +633,7 @@
       applyStoredBreakState();
       attachToVideo(findPrimaryVideo());
       restoreBreakIfNeeded();
+      updateTimerDisplay();
       // Delay to ensure player is ready
       window.setTimeout(() => {
         // Reset state to force check
@@ -677,6 +689,8 @@
     });
     attachToVideo(findPrimaryVideo());
     restoreBreakIfNeeded();
+    addSettingsToggle();
+    startTimerUpdates();
     
     // Initial theater mode setup with delay
     window.setTimeout(() => {
@@ -690,6 +704,8 @@
   window.addEventListener("beforeunload", () => {
     clearPlaybackTicker();
     clearInactivityTimer();
+    stopTimerUpdates();
+    removeTimerDisplay();
     if (state.theaterModeCheckTimeoutId != null) {
       clearTimeout(state.theaterModeCheckTimeoutId);
       state.theaterModeCheckTimeoutId = null;
@@ -855,6 +871,9 @@
 
     state.overlayActive = false;
     state.breakDeadline = null;
+    state.accumulatedMs = 0;
+    persistAccumulatedMs();
+    updateTimerDisplay();
 
     const shouldResume = resumePlayback && state.wasPlayingBeforeBreak && state.video;
     const video = state.video;
@@ -930,6 +949,219 @@
     } catch {
       // storage might be unavailable (e.g., private mode)
     }
+  }
+
+  function getTimeUntilBreak() {
+    if (state.overlayActive) {
+      return null; // Already in break
+    }
+    
+    if (!state.video || state.video.paused || state.video.ended) {
+      return null; // Not playing
+    }
+
+    // accumulatedMs already accounts for playback rate
+    // Calculate remaining time at normal playback speed
+    const remaining = BREAK_INTERVAL_MS - state.accumulatedMs;
+    if (remaining <= 0) {
+      return 0;
+    }
+    
+    // If video is playing, we need to account for current playback rate
+    // Time remaining = remaining accumulated time / current playback rate
+    const playbackRate = Math.max(state.video.playbackRate || 1, 0.1);
+    return remaining / playbackRate;
+  }
+
+  function formatTime(ms) {
+    const totalSeconds = Math.floor(ms / 1000);
+    const minutes = Math.floor(totalSeconds / 60);
+    const seconds = totalSeconds % 60;
+    return `${minutes}:${seconds.toString().padStart(2, "0")}`;
+  }
+
+  function updateTimerDisplay() {
+    if (!state.timerVisible) {
+      removeTimerDisplay();
+      return;
+    }
+
+    const timeUntilBreak = getTimeUntilBreak();
+    if (timeUntilBreak === null) {
+      removeTimerDisplay();
+      return;
+    }
+
+    let timerElement = document.getElementById(TIMER_ID);
+    if (!timerElement) {
+      timerElement = createTimerDisplay();
+    }
+
+    const timeText = formatTime(timeUntilBreak);
+    const timeSpan = timerElement.querySelector(".tutu-timer-text");
+    if (timeSpan) {
+      timeSpan.textContent = timeText;
+    } else {
+      timerElement.textContent = `⏱️ ${timeText}`;
+    }
+  }
+
+  function createTimerDisplay() {
+    const timer = document.createElement("div");
+    timer.id = TIMER_ID;
+    timer.style.position = "fixed";
+    timer.style.bottom = "80px";
+    timer.style.left = "20px";
+    timer.style.zIndex = "2147483646";
+    timer.style.background = "rgba(0, 0, 0, 0.75)";
+    timer.style.color = "#FFFFFF";
+    timer.style.padding = "8px 12px";
+    timer.style.borderRadius = "4px";
+    timer.style.fontFamily = "Roboto, Arial, sans-serif";
+    timer.style.fontSize = "14px";
+    timer.style.fontWeight = "500";
+    timer.style.pointerEvents = "none";
+    timer.style.userSelect = "none";
+    timer.style.display = "flex";
+    timer.style.alignItems = "center";
+    timer.style.gap = "6px";
+    
+    const icon = document.createElement("span");
+    icon.textContent = "⏱️";
+    icon.style.fontSize = "16px";
+    
+    const timeSpan = document.createElement("span");
+    timeSpan.className = "tutu-timer-text";
+    timeSpan.textContent = "--:--";
+    
+    timer.appendChild(icon);
+    timer.appendChild(timeSpan);
+    
+    document.body.appendChild(timer);
+    return timer;
+  }
+
+  function removeTimerDisplay() {
+    const timer = document.getElementById(TIMER_ID);
+    if (timer) {
+      timer.remove();
+    }
+  }
+
+  function startTimerUpdates() {
+    stopTimerUpdates();
+    if (!state.timerVisible) {
+      return;
+    }
+    updateTimerDisplay();
+    state.timerUpdateIntervalId = window.setInterval(() => {
+      updateTimerDisplay();
+    }, 1000);
+  }
+
+  function stopTimerUpdates() {
+    if (state.timerUpdateIntervalId != null) {
+      window.clearInterval(state.timerUpdateIntervalId);
+      state.timerUpdateIntervalId = null;
+    }
+  }
+
+  function loadTimerVisibility() {
+    try {
+      const stored = window.localStorage.getItem(TIMER_VISIBLE_KEY);
+      if (stored === null) {
+        return true; // Default to visible
+      }
+      return stored === "true";
+    } catch {
+      return true;
+    }
+  }
+
+  function saveTimerVisibility(visible) {
+    try {
+      window.localStorage.setItem(TIMER_VISIBLE_KEY, String(visible));
+    } catch {
+      // storage might be unavailable
+    }
+  }
+
+  function setTimerVisibility(visible) {
+    state.timerVisible = visible;
+    saveTimerVisibility(visible);
+    if (visible) {
+      startTimerUpdates();
+    } else {
+      stopTimerUpdates();
+      removeTimerDisplay();
+    }
+  }
+
+  function addSettingsToggle() {
+    // Try to find YouTube settings menu and add our toggle
+    const findSettingsMenu = () => {
+      // YouTube settings menu can be accessed via various selectors
+      // We'll inject into the guide menu or settings menu
+      const guideMenu = document.querySelector("ytd-app")?.querySelector("ytd-guide-renderer");
+      if (!guideMenu) {
+        window.setTimeout(findSettingsMenu, 1000);
+        return;
+      }
+
+      // Check if toggle already exists
+      if (document.getElementById("tutu-settings-item")) {
+        return;
+      }
+
+      // Create settings item
+      const settingsItem = document.createElement("ytd-guide-entry-renderer");
+      settingsItem.id = "tutu-settings-item";
+      settingsItem.style.display = "flex";
+      settingsItem.style.alignItems = "center";
+      settingsItem.style.padding = "10px 16px";
+      settingsItem.style.cursor = "pointer";
+      
+      const icon = document.createElement("span");
+      icon.textContent = "⏱️";
+      icon.style.marginRight = "16px";
+      icon.style.fontSize = "20px";
+      
+      const label = document.createElement("span");
+      label.textContent = state.timerVisible ? "Hide Break Timer" : "Show Break Timer";
+      label.style.color = "var(--yt-spec-text-primary, #fff)";
+      
+      settingsItem.appendChild(icon);
+      settingsItem.appendChild(label);
+      
+      settingsItem.addEventListener("click", (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        const newVisibility = !state.timerVisible;
+        setTimerVisibility(newVisibility);
+        label.textContent = newVisibility ? "Hide Break Timer" : "Show Break Timer";
+      });
+
+      // Try to insert after settings or at end of guide menu
+      const settingsEntry = guideMenu.querySelector('ytd-guide-entry-renderer[href*="/account"]') ||
+                           guideMenu.querySelector('ytd-guide-entry-renderer:last-child');
+      if (settingsEntry && settingsEntry.parentNode) {
+        settingsEntry.parentNode.insertBefore(settingsItem, settingsEntry.nextSibling);
+      } else {
+        guideMenu.appendChild(settingsItem);
+      }
+    };
+
+    // Wait for page to be ready
+    if (document.readyState === "loading") {
+      document.addEventListener("DOMContentLoaded", findSettingsMenu);
+    } else {
+      window.setTimeout(findSettingsMenu, 1000);
+    }
+
+    // Also watch for navigation changes
+    window.addEventListener("yt-navigate-finish", () => {
+      window.setTimeout(findSettingsMenu, 1000);
+    });
   }
 })();
 
