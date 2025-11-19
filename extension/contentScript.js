@@ -1,6 +1,6 @@
 (() => {
   const OVERLAY_ID = "tutu-look-out-overlay";
-  const BREAK_INTERVAL_MS = 0.1 * 60 * 1000;
+  const BREAK_INTERVAL_MS = 19 * 60 * 1000;
   const BREAK_DURATION_MS = 60 * 1000;
   const INACTIVITY_TIMEOUT_MS = 3 * 1000;
   const ACCUMULATED_STORAGE_KEY = "tutu-look-out-accumulated-ms";
@@ -448,7 +448,7 @@
     overlay.style.position = "fixed";
     overlay.style.inset = "0";
     overlay.style.zIndex = "2147483647";
-    overlay.style.background = "rgba(0, 0, 0, 0.9)";
+    overlay.style.background = "#000000";
     overlay.style.display = "flex";
     overlay.style.flexDirection = "column";
     overlay.style.alignItems = "center";
@@ -485,7 +485,7 @@
     const progressBar = document.createElement("div");
     progressBar.style.width = "0%";
     progressBar.style.height = "100%";
-    progressBar.style.background = "#00C853";
+    progressBar.style.background = "#808080";
     progressBar.style.transition = "width 0.1s linear";
 
     progressContainer.appendChild(progressBar);
