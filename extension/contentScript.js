@@ -43,7 +43,9 @@
 
     state.video = video;
     state.playingSince = null;
-    state.wasPlayingBeforeBreak = false;
+    if (!state.overlayActive) {
+      state.wasPlayingBeforeBreak = false;
+    }
 
     video.addEventListener("play", handlePlay, { passive: true });
     video.addEventListener("pause", handlePause, { passive: true });
@@ -130,6 +132,14 @@
 
   function handlePlay() {
     if (!state.video) {
+      return;
+    }
+    if (state.overlayActive) {
+      try {
+        state.video.pause();
+      } catch {
+        // ignore pause errors
+      }
       return;
     }
     state.playingSince = performance.now();
@@ -320,6 +330,15 @@
     window.setTimeout(() => attemptEnterFullscreenWithRetry(retryCount + 1), 500);
   }
 
+  function blockInputDuringBreak(event) {
+    if (!state.overlayActive) {
+      return;
+    }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    event.stopPropagation();
+  }
+
   function handleUserActivity() {
     resetInactivityTimer();
   }
@@ -345,6 +364,9 @@
     observer.observe(document, { childList: true, subtree: true });
     initActivityTracking();
     initNavigationHooks();
+    ["keydown", "keypress", "keyup"].forEach(eventName => {
+      document.addEventListener(eventName, blockInputDuringBreak, true);
+    });
     attachToVideo(findPrimaryVideo());
     restoreBreakIfNeeded();
   }
@@ -355,6 +377,9 @@
     clearPlaybackTicker();
     clearInactivityTimer();
     observer.disconnect();
+    ["keydown", "keypress", "keyup"].forEach(eventName => {
+      document.removeEventListener(eventName, blockInputDuringBreak, true);
+    });
   });
 
   function applyStoredBreakState() {
@@ -433,6 +458,10 @@
     overlay.style.textAlign = "center";
     overlay.style.padding = "2rem";
     overlay.style.boxSizing = "border-box";
+    overlay.style.pointerEvents = "auto";
+    overlay.setAttribute("role", "dialog");
+    overlay.setAttribute("aria-modal", "true");
+    overlay.tabIndex = -1;
 
     const title = document.createElement("h1");
     title.textContent = "🪟👀 Look Outside!";
@@ -465,6 +494,12 @@
     overlay.appendChild(progressContainer);
 
     document.documentElement.appendChild(overlay);
+
+    try {
+      overlay.focus({ preventScroll: true });
+    } catch {
+      // focus might fail in some contexts, safe to ignore
+    }
 
     const updateProgress = () => {
       const remainingNow = getRemainingBreakMs();
