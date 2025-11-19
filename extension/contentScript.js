@@ -22,13 +22,20 @@
     wasPlayingBeforeBreak: false,
     inactivityTimeoutId: null,
     breakDeadline: null,
-    fullscreenPrimed: false
+    fullscreenPrimed: false,
+    theaterModeCheckTimeoutId: null,
+    lastTheaterModeState: null
   };
 
   applyStoredBreakState();
 
   const observer = new MutationObserver(() => {
     attachToVideo(findPrimaryVideo());
+  });
+  
+  const theaterModeObserver = new MutationObserver(() => {
+    // Only check if theater mode was disabled (debounced)
+    debouncedTheaterModeCheck();
   });
 
   function findPrimaryVideo() {
@@ -63,6 +70,11 @@
 
     ensurePlaybackTicker();
     resetInactivityTimer();
+    // Delay to ensure player container is ready
+    window.setTimeout(() => {
+      state.lastTheaterModeState = null;
+      ensureTheaterMode();
+    }, 200);
   }
 
   function detachFromVideo() {
@@ -366,6 +378,129 @@
     return globalPlayer || null;
   }
 
+  function isTheaterModeActive() {
+    const player = state.video && state.video.closest("ytd-player");
+    if (!player) {
+      return false;
+    }
+    // Check for theater mode class first (most reliable)
+    const playerContainer = document.querySelector("#player-container-outer");
+    if (playerContainer) {
+      const hasTheaterClass = playerContainer.classList.contains("theater");
+      if (hasTheaterClass) {
+        state.lastTheaterModeState = true;
+        return true;
+      }
+    }
+    // Check player API as fallback
+    const playerApi = resolvePlayerApi();
+    if (playerApi) {
+      try {
+        if (typeof playerApi.getSize === "function") {
+          const size = playerApi.getSize();
+          const isTheater = size === "theater" || size === "THEATER";
+          if (isTheater) {
+            state.lastTheaterModeState = true;
+            return true;
+          }
+        }
+        if (typeof playerApi.isTheaterMode === "function") {
+          const isTheater = playerApi.isTheaterMode() === true;
+          if (isTheater) {
+            state.lastTheaterModeState = true;
+            return true;
+          }
+        }
+      } catch (error) {
+        console.debug("tutu: theater mode check via API failed", error);
+      }
+    }
+    state.lastTheaterModeState = false;
+    return false;
+  }
+
+  function enableTheaterMode() {
+    if (isTheaterModeActive()) {
+      return true;
+    }
+
+    const htmlPlayer = state.video && state.video.closest(".html5-video-player");
+    if (!htmlPlayer) {
+      return false;
+    }
+
+    const playerApi = resolvePlayerApi();
+    if (playerApi) {
+      try {
+        // Try setSize method
+        if (typeof playerApi.setSize === "function") {
+          playerApi.setSize("theater");
+          return true;
+        }
+        // Try toggleTheaterMode if not already in theater mode
+        if (typeof playerApi.toggleTheaterMode === "function") {
+          if (typeof playerApi.isTheaterMode === "function" && !playerApi.isTheaterMode()) {
+            playerApi.toggleTheaterMode();
+            return true;
+          }
+        }
+      } catch (error) {
+        console.debug("tutu: theater mode via API failed", error);
+      }
+    }
+
+    // Fallback: click the theater mode button
+    const button = htmlPlayer.querySelector(".ytp-size-button");
+    if (button) {
+      button.click();
+      return true;
+    }
+
+    // Alternative selector for theater button
+    const theaterButton = document.querySelector("button.ytp-button[aria-label*='Theater'], button.ytp-button[title*='Theater'], button.ytp-size-button");
+    if (theaterButton) {
+      theaterButton.click();
+      return true;
+    }
+
+    return false;
+  }
+
+  function debouncedTheaterModeCheck() {
+    if (state.theaterModeCheckTimeoutId != null) {
+      clearTimeout(state.theaterModeCheckTimeoutId);
+    }
+    state.theaterModeCheckTimeoutId = window.setTimeout(() => {
+      state.theaterModeCheckTimeoutId = null;
+      ensureTheaterMode();
+    }, 300);
+  }
+
+  function ensureTheaterMode() {
+    if (!state.video) {
+      return;
+    }
+    
+    // Don't force theater mode if user is in fullscreen
+    if (isFullscreenActive()) {
+      return;
+    }
+
+    // Store previous state before checking
+    const previousState = state.lastTheaterModeState;
+    
+    // Check current state (this updates lastTheaterModeState)
+    const currentlyActive = isTheaterModeActive();
+    
+    // Only enable if not currently active
+    // Only toggle if:
+    // 1. We haven't checked yet (previousState is null), OR
+    // 2. It was previously active and now it's not (theater mode was disabled)
+    if (!currentlyActive && (previousState === null || previousState === true)) {
+      enableTheaterMode();
+    }
+  }
+
   function enterFullscreen() {
     const htmlPlayer = state.video && state.video.closest(".html5-video-player");
     if (!htmlPlayer) {
@@ -461,11 +596,19 @@
     });
     
     // Mark fullscreen as primed if user manually enters fullscreen
+    // Re-enable theater mode when exiting fullscreen
     const fullscreenEvents = ["fullscreenchange", "webkitfullscreenchange", "mozfullscreenchange", "MSFullscreenChange"];
     fullscreenEvents.forEach(eventName => {
       document.addEventListener(eventName, () => {
         if (isFullscreenActive()) {
           state.fullscreenPrimed = true;
+        } else {
+          // Re-enable theater mode when exiting fullscreen
+          window.setTimeout(() => {
+            // Reset state to force check
+            state.lastTheaterModeState = null;
+            ensureTheaterMode();
+          }, 100);
         }
       }, options);
     });
@@ -478,11 +621,36 @@
       applyStoredBreakState();
       attachToVideo(findPrimaryVideo());
       restoreBreakIfNeeded();
+      // Delay to ensure player is ready
+      window.setTimeout(() => {
+        // Reset state to force check
+        state.lastTheaterModeState = null;
+        ensureTheaterMode();
+      }, 500);
     });
   }
 
   function bootstrap() {
     observer.observe(document, { childList: true, subtree: true });
+    
+    // Observe player container for theater mode changes (only on class changes)
+    const observeTheaterMode = () => {
+      const playerContainer = document.querySelector("#player-container-outer");
+      if (playerContainer) {
+        theaterModeObserver.observe(playerContainer, {
+          attributes: true,
+          attributeFilter: ["class"],
+          subtree: false
+        });
+        // Initialize state
+        state.lastTheaterModeState = playerContainer.classList.contains("theater");
+      } else {
+        // Retry if player container not ready
+        window.setTimeout(observeTheaterMode, 500);
+      }
+    };
+    observeTheaterMode();
+    
     initActivityTracking();
     initNavigationHooks();
     ["keydown", "keypress", "keyup"].forEach(eventName => {
@@ -490,6 +658,12 @@
     });
     attachToVideo(findPrimaryVideo());
     restoreBreakIfNeeded();
+    
+    // Initial theater mode setup with delay
+    window.setTimeout(() => {
+      state.lastTheaterModeState = null;
+      ensureTheaterMode();
+    }, 1000);
   }
 
   bootstrap();
@@ -497,7 +671,12 @@
   window.addEventListener("beforeunload", () => {
     clearPlaybackTicker();
     clearInactivityTimer();
+    if (state.theaterModeCheckTimeoutId != null) {
+      clearTimeout(state.theaterModeCheckTimeoutId);
+      state.theaterModeCheckTimeoutId = null;
+    }
     observer.disconnect();
+    theaterModeObserver.disconnect();
     ["keydown", "keypress", "keyup"].forEach(eventName => {
       document.removeEventListener(eventName, blockInputDuringBreak, true);
     });
