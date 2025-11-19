@@ -1,8 +1,8 @@
 (() => {
   const OVERLAY_ID = "tutu-look-out-overlay";
   const TIMER_ID = "tutu-break-timer";
-  const BREAK_INTERVAL_MS = 19 * 60 * 1000;
-  const BREAK_DURATION_MS = 60 * 1000;
+  const BREAK_INTERVAL_MS = 18 * 60 * 1000;
+  const BREAK_DURATION_MS = 120 * 1000;
   const INACTIVITY_TIMEOUT_MS = 3 * 1000;
   const ACCUMULATED_STORAGE_KEY = "tutu-look-out-accumulated-ms";
   const BREAK_STORAGE_KEY = "tutu-look-out-active-break";
