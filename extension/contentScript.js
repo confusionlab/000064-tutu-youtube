@@ -21,7 +21,8 @@
     overlayActive: false,
     wasPlayingBeforeBreak: false,
     inactivityTimeoutId: null,
-    breakDeadline: null
+    breakDeadline: null,
+    fullscreenPrimed: false
   };
 
   applyStoredBreakState();
@@ -162,6 +163,105 @@
       return;
     }
     state.playingSince = performance.now();
+  }
+
+  function primeFullscreenPermission() {
+    if (state.fullscreenPrimed) {
+      return;
+    }
+    
+    // If already in fullscreen, permission is already granted
+    if (isFullscreenActive()) {
+      state.fullscreenPrimed = true;
+      return;
+    }
+    
+    const htmlPlayer = state.video && state.video.closest(".html5-video-player");
+    if (!htmlPlayer) {
+      return;
+    }
+
+    // Try to prime fullscreen permission by briefly entering and exiting fullscreen
+    // This only works if called in response to a user gesture
+    const playerApi = resolvePlayerApi();
+    let enteredFullscreen = false;
+
+    if (playerApi) {
+      try {
+        if (typeof playerApi.setFullscreen === "function") {
+          playerApi.setFullscreen(true);
+          enteredFullscreen = true;
+        } else if (typeof playerApi.toggleFullscreen === "function") {
+          if (!playerApi.isFullscreen || !playerApi.isFullscreen()) {
+            playerApi.toggleFullscreen();
+            enteredFullscreen = true;
+          }
+        }
+      } catch (error) {
+        console.debug("tutu: fullscreen priming via API failed", error);
+      }
+    }
+
+    if (!enteredFullscreen) {
+      const button = htmlPlayer.querySelector(".ytp-fullscreen-button");
+      if (button) {
+        button.click();
+        enteredFullscreen = true;
+      }
+    }
+
+    if (enteredFullscreen) {
+      state.fullscreenPrimed = true;
+      // Exit fullscreen immediately to restore normal view
+      // Use a small delay to ensure the fullscreen API registers the permission
+      window.setTimeout(() => {
+        exitFullscreen();
+      }, 100);
+    }
+  }
+
+  function exitFullscreen() {
+    const playerApi = resolvePlayerApi();
+    if (playerApi) {
+      try {
+        if (typeof playerApi.setFullscreen === "function") {
+          playerApi.setFullscreen(false);
+          return;
+        }
+        if (typeof playerApi.toggleFullscreen === "function") {
+          if (playerApi.isFullscreen && playerApi.isFullscreen()) {
+            playerApi.toggleFullscreen();
+            return;
+          }
+        }
+      } catch (error) {
+        console.debug("tutu: exit fullscreen via API failed", error);
+      }
+    }
+
+    const htmlPlayer = state.video && state.video.closest(".html5-video-player");
+    if (htmlPlayer) {
+      const button = htmlPlayer.querySelector(".ytp-fullscreen-button");
+      if (button) {
+        button.click();
+        return;
+      }
+    }
+
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      const exit =
+        document.exitFullscreen ||
+        document.webkitExitFullscreen ||
+        document.mozCancelFullScreen ||
+        document.msExitFullscreen;
+      if (typeof exit === "function") {
+        try {
+          exit.call(document);
+        } catch (error) {
+          console.debug("tutu: exit fullscreen via Fullscreen API failed", error);
+        }
+      }
+    }
   }
 
   function triggerBreak() {
@@ -339,14 +439,35 @@
     event.stopPropagation();
   }
 
-  function handleUserActivity() {
+  function handleUserActivity(event) {
     resetInactivityTimer();
+    
+    // Prime fullscreen permission on first user interaction
+    // Browsers require fullscreen to be triggered by a user gesture
+    // We prime permission by briefly entering/exiting fullscreen during the first gesture
+    if (!state.fullscreenPrimed && event && (event.type === "click" || event.type === "mousedown" || event.type === "touchstart")) {
+      // Prime immediately to stay within the gesture event window
+      // The browser allows async fullscreen requests initiated during a gesture
+      if (!state.fullscreenPrimed) {
+        primeFullscreenPermission();
+      }
+    }
   }
 
   function initActivityTracking() {
     const options = { passive: true };
     ["mousemove", "mousedown", "keydown", "touchstart", "wheel"].forEach(eventName => {
       document.addEventListener(eventName, handleUserActivity, options);
+    });
+    
+    // Mark fullscreen as primed if user manually enters fullscreen
+    const fullscreenEvents = ["fullscreenchange", "webkitfullscreenchange", "mozfullscreenchange", "MSFullscreenChange"];
+    fullscreenEvents.forEach(eventName => {
+      document.addEventListener(eventName, () => {
+        if (isFullscreenActive()) {
+          state.fullscreenPrimed = true;
+        }
+      }, options);
     });
   }
 
