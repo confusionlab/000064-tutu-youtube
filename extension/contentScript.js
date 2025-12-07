@@ -35,7 +35,19 @@
 
   const observer = new MutationObserver(() => {
     attachToVideo(findPrimaryVideo());
+    debouncedRemoveShorts();
   });
+
+  let shortsRemovalTimeoutId = null;
+  function debouncedRemoveShorts() {
+    if (shortsRemovalTimeoutId != null) {
+      return;
+    }
+    shortsRemovalTimeoutId = window.setTimeout(() => {
+      shortsRemovalTimeoutId = null;
+      removeShortsElements();
+    }, 200);
+  }
   
   const theaterModeObserver = new MutationObserver(() => {
     // Only check if theater mode was disabled (debounced)
@@ -628,6 +640,8 @@
   function initNavigationHooks() {
     window.addEventListener("yt-navigate-finish", () => {
       injectTheaterModeHideStyles();
+      injectShortsHideStyles();
+      removeShortsElements();
       state.accumulatedMs = loadAccumulatedMs();
       state.playingSince = null;
       applyStoredBreakState();
@@ -640,6 +654,9 @@
         state.lastTheaterModeState = null;
         ensureTheaterMode();
       }, 500);
+      // Remove shorts elements again after content loads
+      window.setTimeout(removeShortsElements, 1000);
+      window.setTimeout(removeShortsElements, 2000);
     });
   }
 
@@ -659,8 +676,129 @@
     document.head.appendChild(style);
   }
 
+  function injectShortsHideStyles() {
+    const styleId = "tutu-hide-shorts";
+    if (document.getElementById(styleId)) {
+      return;
+    }
+    
+    const style = document.createElement("style");
+    style.id = styleId;
+    style.textContent = `
+      /* Hide Shorts tab in navigation/guide menu */
+      ytd-guide-entry-renderer:has(a[title="Shorts"]),
+      ytd-mini-guide-entry-renderer:has(a[title="Shorts"]),
+      ytd-guide-entry-renderer a[title="Shorts"],
+      ytd-mini-guide-entry-renderer a[title="Shorts"],
+      a[title="Shorts"].yt-simple-endpoint,
+      
+      /* Hide Shorts shelf on homepage */
+      ytd-rich-section-renderer:has(ytd-rich-shelf-renderer[is-shorts]),
+      ytd-rich-section-renderer:has([is-shorts]),
+      ytd-reel-shelf-renderer,
+      
+      /* Hide Shorts in search results */
+      ytd-reel-shelf-renderer,
+      ytd-video-renderer:has(a[href*="/shorts/"]),
+      ytd-search ytd-reel-shelf-renderer,
+      
+      /* Hide Shorts tab on channel pages */
+      yt-tab-shape[tab-title="Shorts"],
+      tp-yt-paper-tab:has([title="Shorts"]),
+      .tab-content:has(a[href*="/shorts"]),
+      yt-chip-cloud-chip-renderer:has(yt-formatted-string[title="Shorts"]),
+      
+      /* Hide Shorts in sidebar/related videos */
+      ytd-compact-video-renderer:has(a[href*="/shorts/"]),
+      
+      /* Hide Shorts in subscription feed */
+      ytd-grid-video-renderer:has(a[href*="/shorts/"]),
+      ytd-rich-item-renderer:has(a[href*="/shorts/"]),
+      
+      /* Hide Shorts remix button */
+      ytd-reel-video-renderer,
+      .ytd-shorts,
+      
+      /* Hide "Shorts remixing this video" section */
+      ytd-reel-shelf-renderer,
+      
+      /* Hide Shorts in notifications */
+      ytd-notification-renderer:has(a[href*="/shorts/"]),
+      
+      /* Hide Shorts pivot bar item */
+      yt-chip-cloud-chip-renderer:has([href*="/shorts"]),
+      ytd-feed-filter-chip-bar-renderer yt-chip-cloud-chip-renderer:has(yt-formatted-string[title="Shorts"]),
+      
+      /* Hide Shorts section headers */
+      #title-container:has(a[href*="/shorts"]),
+      
+      /* Hide entire Shorts page redirect elements */
+      ytd-browse[page-subtype="shorts"],
+      
+      /* Additional Shorts elements */
+      [is-shorts],
+      ytd-rich-shelf-renderer[is-shorts],
+      ytd-rich-section-renderer:has(#rich-shelf-header a[href*="/shorts"])
+      {
+        display: none !important;
+      }
+    `;
+    document.head.appendChild(style);
+  }
+
+  function removeShortsElements() {
+    // Remove Shorts links from guide menu (sidebar)
+    const shortsGuideEntries = document.querySelectorAll('ytd-guide-entry-renderer, ytd-mini-guide-entry-renderer');
+    shortsGuideEntries.forEach(entry => {
+      const link = entry.querySelector('a[title="Shorts"], a[href*="/shorts"]');
+      if (link) {
+        entry.remove();
+      }
+    });
+
+    // Remove Shorts shelf on homepage
+    const shortsShelves = document.querySelectorAll('ytd-reel-shelf-renderer, ytd-rich-shelf-renderer[is-shorts]');
+    shortsShelves.forEach(shelf => shelf.remove());
+
+    // Remove Shorts from rich sections
+    const richSections = document.querySelectorAll('ytd-rich-section-renderer');
+    richSections.forEach(section => {
+      if (section.querySelector('[is-shorts], ytd-rich-shelf-renderer[is-shorts], a[href*="/shorts"]')) {
+        section.remove();
+      }
+    });
+
+    // Remove individual Shorts videos from feeds
+    const shortsVideos = document.querySelectorAll(`
+      ytd-video-renderer:has(a[href*="/shorts/"]),
+      ytd-compact-video-renderer:has(a[href*="/shorts/"]),
+      ytd-grid-video-renderer:has(a[href*="/shorts/"]),
+      ytd-rich-item-renderer:has(a[href*="/shorts/"])
+    `);
+    shortsVideos.forEach(video => video.remove());
+
+    // Remove Shorts tab from channel pages
+    const shortsTabs = document.querySelectorAll('yt-tab-shape[tab-title="Shorts"], tp-yt-paper-tab');
+    shortsTabs.forEach(tab => {
+      if (tab.getAttribute('tab-title') === 'Shorts' || tab.querySelector('[title="Shorts"]')) {
+        tab.remove();
+      }
+    });
+
+    // Remove Shorts filter chips
+    const shortsChips = document.querySelectorAll('yt-chip-cloud-chip-renderer');
+    shortsChips.forEach(chip => {
+      const text = chip.querySelector('yt-formatted-string');
+      if (text && text.textContent.trim() === 'Shorts') {
+        chip.remove();
+      }
+    });
+  }
+
   function bootstrap() {
     injectTheaterModeHideStyles();
+    injectShortsHideStyles();
+    removeShortsElements();
     
     observer.observe(document, { childList: true, subtree: true });
     
@@ -709,6 +847,10 @@
     if (state.theaterModeCheckTimeoutId != null) {
       clearTimeout(state.theaterModeCheckTimeoutId);
       state.theaterModeCheckTimeoutId = null;
+    }
+    if (shortsRemovalTimeoutId != null) {
+      clearTimeout(shortsRemovalTimeoutId);
+      shortsRemovalTimeoutId = null;
     }
     observer.disconnect();
     theaterModeObserver.disconnect();
