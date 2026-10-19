@@ -1,0 +1,32 @@
+
+# GitHub source publication exclusions — 2026-10-19
+
+# Local dependencies, generated output, and private machine configuration
+node_modules/
+.DS_Store
+.env
+.env.*
+!.env.example
+!.env.sample
+.vercel/
+.next/
+dist/
+build/
+out/
+coverage/
+*.log
+*.tsbuildinfo
+*.pem
+*.key
+*.p12
+*.pfx
+__pycache__/
+*.pyc
+.pnpm-store/
+.venv/
+.venv-motion/
+tmp/
+.playwright-mcp/
+
+# Rebuildable extension package
+/extension.zip
